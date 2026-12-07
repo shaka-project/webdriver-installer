@@ -7,8 +7,12 @@
 const {WebDriverInstallerBase} = require('./base.js');
 const {InstallerUtils} = require('./utils.js');
 
+const fetch = require('node-fetch');
 const os = require('os');
 const path = require('path');
+
+// The release list is small, but don't let a stalled connection block us.
+const FETCH_TIMEOUT_MS = 60 * 1000;
 
 class OperaWebDriverInstaller extends WebDriverInstallerBase {
   getBrowserName() {
@@ -25,11 +29,7 @@ class OperaWebDriverInstaller extends WebDriverInstallerBase {
    */
   async getInstalledBrowserVersion() {
     if (os.platform() === 'darwin') {
-      // Try common macOS bundle names
-      return (
-        await InstallerUtils.getMacAppVersion('Opera') ||
-        await InstallerUtils.getMacAppVersion('Opera Stable')
-      );
+      return await this.getMacAppVersion();
     }
 
     if (os.platform() === 'linux') {
@@ -86,17 +86,109 @@ class OperaWebDriverInstaller extends WebDriverInstallerBase {
   }
 
   /**
-   * Always fetch the latest OperaDriver release from GitHub.
-   * This avoids 404 errors if the installed Opera version
-   * does not have a matching driver.
+   * Read the version from the app bundle's Info.plist.
+   *
+   * The typical "InstallerUtils.getMacAppVersion" asks the app itself through
+   * osascript, which launches Opera if it isn't running, and fails without
+   * explanation on some machines (seen on GitHub's macOS runners).  Reading
+   * the bundle's metadata needs neither.
+   *
+   * @return {!Promise<?string>}
    */
-  async getBestDriverVersion(_browserVersion) {
+  async getMacAppVersion() {
+    const appPaths = [
+      '/Applications/Opera.app',
+      path.join(os.homedir(), 'Applications', 'Opera.app'),
+    ];
+
+    for (const appPath of appPaths) {
+      const plist = path.join(appPath, 'Contents', 'Info.plist');
+      if (!(await InstallerUtils.fileExists(plist))) {
+        continue;
+      }
+
+      // Example: "141.0.6089.55"
+      const version = await InstallerUtils.getCommandOutputOrNullIfMissing([
+        '/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleVersion', plist,
+      ]);
+      if (version && version.trim()) {
+        return version.trim();
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * OperaDriver is versioned after Chromium, not after Opera, and each driver
+   * only accepts the Opera release it was built for.  The release notes say
+   * which one that is, like "OperaDriver binaries for Opera one 141", so pick
+   * the newest release for the installed major version.
+   *
+   * If the release list can't be read, or no release names this version (for
+   * example, if Opera was released before its driver), fall back to the
+   * latest release.
+   *
+   * @param {string} browserVersion
+   * @return {!Promise<string>}
+   */
+  async getBestDriverVersion(browserVersion) {
+    const majorVersion = parseInt(browserVersion.split('.')[0], 10);
+
+    try {
+      const tag = await this.findDriverTagForOperaVersion(majorVersion);
+      if (tag) {
+        return tag.replace(/^v\.?/, '');
+      }
+    } catch (error) {
+      // Rate limits or network trouble on the GitHub API.  Fall through.
+    }
+
     const tag = await InstallerUtils.fetchLatestGitHubTag(
       'operasoftware/operachromiumdriver'
     );
 
-    // tag example: "v114.0.5735.90"
+    // tag example: "v.114.0.5735.90"
     return tag.replace(/^v\.?/, '');
+  }
+
+  /**
+   * Find the tag of the newest OperaDriver release made for this major
+   * version of Opera.
+   *
+   * @param {number} majorVersion
+   * @return {!Promise<?string>}
+   */
+  async findDriverTagForOperaVersion(majorVersion) {
+    const headers = {'Accept': 'application/vnd.github+json'};
+    // Unauthenticated requests are limited to 60 an hour per IP, which shared
+    // CI machines can run out of.
+    if (process.env.GITHUB_TOKEN) {
+      headers['Authorization'] = 'Bearer ' + process.env.GITHUB_TOKEN;
+    }
+
+    const url = 'https://api.github.com/repos/operasoftware/' +
+        'operachromiumdriver/releases?per_page=30';
+    const response = await fetch(url, {headers, timeout: FETCH_TIMEOUT_MS});
+    if (!response.ok) {
+      return null;
+    }
+
+    // Releases are listed newest first.
+    const releases = await response.json();
+    for (const release of releases) {
+      if (release.draft || release.prerelease) {
+        continue;
+      }
+      // Example: "OperaDriver binaries for [Opera Stable 135](...)"
+      const match = /\bOpera\s+(?:[A-Za-z]+\s+)?(\d+)\b/.exec(
+          release.body || '');
+      if (match && parseInt(match[1], 10) == majorVersion) {
+        return release.tag_name;
+      }
+    }
+
+    return null;
   }
 
   /**
