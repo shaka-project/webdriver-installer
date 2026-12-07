@@ -165,37 +165,57 @@ class OperaWebDriverInstaller extends WebDriverInstallerBase {
     let binaryName = 'operadriver';
 
     if (os.platform() === 'linux') {
-      platform = 'linux64';
+      platform = 'linux';
     } else if (os.platform() === 'darwin') {
-      platform = 'mac64';
+      platform = 'mac';
     } else if (os.platform() === 'win32') {
-      platform = 'win64';
+      platform = 'win';
       binaryName += '.exe';
     } else {
       throw new Error(`Unsupported platform: ${os.platform()}`);
     }
 
-    const archiveUrl =
-      `https://github.com/operasoftware/operachromiumdriver/releases/download/` +
-      `v.${driverVersion}/operadriver_${platform}.zip`;
-
-    // IMPORTANT: operadriver is inside a folder in the zip
-    const nameInArchive = `operadriver_${platform}/${binaryName}`;
+    // OperaDriver has ARM builds since 154 ("mac_arm64" and so on).  Older
+    // releases only have x64 builds ("mac64", "win64", "linux64"), which
+    // macOS and Windows can still run through emulation.
+    const archives = [`${platform}64`];
+    if (os.arch() === 'arm64') {
+      archives.unshift(`${platform}_arm64`);
+    }
 
     let outputName = this.getDriverName();
     if (os.platform() === 'win32') {
       outputName += '.exe';
     }
 
-    // Install binary from network archive
-    return InstallerUtils.installBinary(
-      archiveUrl,
-      nameInArchive,
-      outputName,
-      outputDirectory,
-      /* isZip */ true
-    );
+    for (const archive of archives) {
+      const archiveUrl =
+        `https://github.com/operasoftware/operachromiumdriver/releases/` +
+        `download/v.${driverVersion}/operadriver_${archive}.zip`;
+
+      // IMPORTANT: operadriver is inside a folder in the zip
+      const nameInArchive = `operadriver_${archive}/${binaryName}`;
+
+      try {
+        // Install binary from network archive
+        return await InstallerUtils.installBinary(
+          archiveUrl,
+          nameInArchive,
+          outputName,
+          outputDirectory,
+          /* isZip */ true
+        );
+      } catch (error) {
+        // If this release has no build for this architecture, try the next
+        // one.  Throw anything else, and the error for the last one.
+        const isLast = archive == archives[archives.length - 1];
+        if (error.cause?.status != 404 || isLast) {
+          throw error;
+        }
+      }
+    }
   }
+
 }
 
 module.exports = {OperaWebDriverInstaller};
