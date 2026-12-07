@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.6](https://github.com/shaka-project/webdriver-installer/compare/v1.3.5...v1.3.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* Install the ARM build of OperaDriver on ARM machines ([#81](https://github.com/shaka-project/webdriver-installer/issues/81)) ([048a4a1](https://github.com/shaka-project/webdriver-installer/commit/048a4a18fcc26d329ad910fe8882079049310119))
+
 ## [1.3.5](https://github.com/shaka-project/webdriver-installer/compare/v1.3.4...v1.3.5) (2026-12-07)
 
 
