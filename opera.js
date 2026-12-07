@@ -29,7 +29,7 @@ class OperaWebDriverInstaller extends WebDriverInstallerBase {
    */
   async getInstalledBrowserVersion() {
     if (os.platform() === 'darwin') {
-      return await this.getMacAppVersion();
+      return await InstallerUtils.getMacAppVersion('Opera');
     }
 
     if (os.platform() === 'linux') {
@@ -83,40 +83,6 @@ class OperaWebDriverInstaller extends WebDriverInstallerBase {
     );
     // Example: "operadriver 114.0.5735.90 (...)"
     return output ? output.trim().split(' ')[1] : null;
-  }
-
-  /**
-   * Read the version from the app bundle's Info.plist.
-   *
-   * The typical "InstallerUtils.getMacAppVersion" asks the app itself through
-   * osascript, which launches Opera if it isn't running, and fails without
-   * explanation on some machines (seen on GitHub's macOS runners).  Reading
-   * the bundle's metadata needs neither.
-   *
-   * @return {!Promise<?string>}
-   */
-  async getMacAppVersion() {
-    const appPaths = [
-      '/Applications/Opera.app',
-      path.join(os.homedir(), 'Applications', 'Opera.app'),
-    ];
-
-    for (const appPath of appPaths) {
-      const plist = path.join(appPath, 'Contents', 'Info.plist');
-      if (!(await InstallerUtils.fileExists(plist))) {
-        continue;
-      }
-
-      // Example: "141.0.6089.55"
-      const version = await InstallerUtils.getCommandOutputOrNullIfMissing([
-        '/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleVersion', plist,
-      ]);
-      if (version && version.trim()) {
-        return version.trim();
-      }
-    }
-
-    return null;
   }
 
   /**

@@ -26,8 +26,8 @@ const WINDOWS_REGISTRY_APP_PATHS =
 // binary for its version, ask an attached device what it has installed.  None
 // of them should take more than a second or two.  But each one talks to
 // something that can stop answering without ever failing: an unresponsive
-// Android device over adb, an unhealthy OS service behind PowerShell, a
-// launch-on-demand app behind osascript.  Without a limit, one sick component
+// Android device over adb, or an unhealthy OS service behind PowerShell.
+// Without a limit, one sick component
 // hangs the whole installation forever, which is much worse than skipping a
 // browser.  Be generous, since a false timeout means a driver doesn't get
 // installed, but do not wait indefinitely.
@@ -309,9 +309,15 @@ class InstallerUtils {
   }
 
   /**
-   * Get the version of an installed app on macOS.
+   * Get the version of an installed app on macOS, from its bundle's
+   * Info.plist.
    *
-   * @param {string} appName
+   * We used to ask the app itself through osascript, but that launches the
+   * app if it isn't running, could hang (Firefox), and failed without
+   * explanation for a freshly-installed Opera on GitHub's macOS runners.
+   * Reading the bundle's metadata needs none of that.
+   *
+   * @param {string} appName  The bundle's name, like "Google Chrome".
    * @return {!Promise<?string>}
    */
   static async getMacAppVersion(appName) {
@@ -319,22 +325,41 @@ class InstallerUtils {
       return null;
     }
 
-    try {
-      const result = await InstallerUtils.runCommand([
-        'osascript', '-e', 
-        `tell application "${appName}" to get version`,
-      ]);
-      return result.stdout.trim();
-    } catch (error) {
-      if (error.killed) {
-        // A timeout is not the same as "no such app".  Let it propagate, so
-        // that a hung osascript is reported instead of quietly skipping the
-        // browser's driver.  See also the Firefox-specific workaround in
-        // firefox.js, added for a hang of exactly this kind.
-        throw error;
+    const appFolders = [
+      '/Applications',
+      path.join(os.homedir(), 'Applications'),
+    ];
+
+    for (const appFolder of appFolders) {
+      const plist =
+          path.join(appFolder, appName + '.app', 'Contents', 'Info.plist');
+      if (!(await InstallerUtils.fileExists(plist))) {
+        continue;
       }
-      return null;
+
+      try {
+        // This is the same version string osascript reports, like
+        // "151.0.7922.174" for Chrome, or "141.0" for Opera.
+        const result = await InstallerUtils.runCommand([
+          '/usr/libexec/PlistBuddy',
+          '-c', 'Print :CFBundleShortVersionString',
+          plist,
+        ]);
+        const version = result.stdout.trim();
+        if (version) {
+          return version;
+        }
+      } catch (error) {
+        if (error.killed) {
+          // A timeout is not the same as "no such app".  Let it propagate, so
+          // that it is reported instead of quietly skipping the driver.
+          throw error;
+        }
+        // No such key in this bundle.  Try the next folder.
+      }
     }
+
+    return null;
   }
 
   /**
